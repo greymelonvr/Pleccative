@@ -68,7 +68,7 @@ return out}
 function parse(t,scope){
 let i=0;
 const need=c=>{if(t[i++]!==c)throw Error("Expected '"+c+"'")};
-function sum(){let l=term();while(["+","-","|"].includes(t[i])){const op=t[i++];let r=term();if(op==="-")r=r.mul(MINUS);if(op==="|")r=r.mul(PLEC);l=l.add(r)}return l}
+function sum(){let l=term();while(["+","-","|"].includes(t[i])){const op=t[i++];let r=term();if(op==="-")r=r.mul(new C(-1));if(op==="|")r=r.mul(PLEC);l=l.add(r)}return l}
 function term(){let l=unary();while(t[i]==="*"||t[i]==="/"){const op=t[i++],r=unary();l=op==="*"?l.mul(r):l.div(r)}return l}
 function unary(){if(t[i]==="+"){i++;return unary()}if(t[i]==="-"){i++;return MINUS.mul(unary())}if(t[i]==="|"){i++;return PLEC.mul(unary())}
 let v=atom();while(t[i]==="!"){i++;v=gamma(v.add(new C(1)))}if(t[i]==="^"){i++;v=v.pow(unary())}return v}
