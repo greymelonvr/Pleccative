@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Pleccative Calculator</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+html,body{height:100%;overflow:hidden;background:#09090b;color:#f4f4f5}
+body{display:flex;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+aside{width:340px;display:flex;flex-direction:column;background:#18181b;min-height:0}
+.bar{display:flex;gap:6px;padding:8px;overflow-x:auto;flex-shrink:0}
+button{background:#27272a;color:#f4f4f5;border:1px solid #3f3f46;border-radius:6px;padding:8px 11px;white-space:nowrap}
+#list{flex:1;overflow-y:auto;padding:0 8px}
+.top{display:flex;gap:6px;align-items:center}
+.dot{width:22px;height:22px;border-radius:50%;flex-shrink:0;padding:0}
+input{flex:1;min-width:0;background:#27272a;color:#f4f4f5;border:1px solid #3f3f46;border-radius:6px;padding:8px;font:16px monospace}
+.out{font:12px monospace;color:#a1a1aa;padding:4px 28px 8px;word-break:break-all}
+.err{color:#f87171}
+main{flex:1;position:relative;min-height:0;min-width:0}
+canvas{position:absolute;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;top:8px;right:8px;display:flex;gap:6px}
+#read{position:absolute;left:8px;bottom:8px;font:12px monospace;background:#18181bdd;padding:6px;border-radius:6px;pointer-events:none}
+@media(max-width:700px){body{flex-direction:column-reverse}aside{width:100%;height:45%}}
+</style></head><body>
+<aside><div class="bar" id="keys"></div><div id="list"></div></aside>
+<main><canvas id="c"></canvas>
+<div id="hud"><button id="zi">+</button><button id="zo">−</button><button id="rs">Reset</button></div>
+<div id="read">Tap the grid to read coordinates</div></main>
+<script>
+class C{
+constructor(re=0,im=0){this.re=re;this.im=im}
+static polar(r,t){return new C(r*Math.cos(t),r*Math.sin(t))}
+add(b){return new C(this.re+b.re,this.im+b.im)}
+sub(b){return new C(this.re-b.re,this.im-b.im)}
+mul(b){return new C(this.re*b.re-this.im*b.im,this.re*b.im+this.im*b.re)}
+div(b){const d=b.re*b.re+b.im*b.im;return d?new C((this.re*b.re+this.im*b.im)/d,(this.im*b.re-this.re*b.im)/d):new C(NaN,NaN)}
+abs(){return Math.hypot(this.re,this.im)}
+arg(){return Math.atan2(this.im,this.re)}
+exp(){return C.polar(Math.exp(this.re),this.im)}
+log(){return new C(Math.log(this.abs()),this.arg())}
+pow(b){return this.abs()?b.mul(this.log()).exp():new C()}
+sqrt(){return C.polar(Math.sqrt(this.abs()),this.arg()/2)}
+sin(){return new C(Math.sin(this.re)*Math.cosh(this.im),Math.cos(this.re)*Math.sinh(this.im))}
+cos(){return new C(Math.cos(this.re)*Math.cosh(this.im),-Math.sin(this.re)*Math.sinh(this.im))}
+tan(){return this.sin().div(this.cos())}
+asin(){const v=new C(-this.im,this.re).add(new C(1).sub(this.mul(this)).sqrt()).log();return new C(v.im,-v.re)}
+acos(){return new C(Math.PI/2).sub(this.asin())}
+atan(){const iz=new C(-this.im,this.re),v=new C(1).sub(iz).div(new C(1).add(iz)).log();return new C(-v.im/2,v.re/2)}
+toString(){if(isNaN(this.re)||isNaN(this.im))return "Undefined";const r=this.abs();if(r<1e-12)return "0";
+const d=this.arg()*180/Math.PI,f=n=>String(Number(n.toPrecision(5)));
+if(Math.abs(d)<1e-4)return "+"+f(r);if(Math.abs(d-120)<1e-4)return "|"+f(r);if(Math.abs(d+120)<1e-4)return "-"+f(r);
+if(Math.abs(Math.abs(d)-180)<1e-4)return "i·"+f(r);return f(r)+" ∠ "+f(d)+"°"}
+}
+const PLEC=C.polar(1,2*Math.PI/3),MINUS=C.polar(1,-2*Math.PI/3);
+function gamma(z){
+if(z.re<0.5){const pi=new C(Math.PI);return pi.div(pi.mul(z).sin().mul(gamma(new C(1).sub(z))))}
+const p=[0.99999999999980993,676.5203681218851,-1259.1392167224028,771.32342877765313,-176.61502916214059,12.507343278686905,-0.13857109526572012,9.9843695780195716e-6,1.5056327351493116e-7];
+z=z.sub(new C(1));let x=new C(p[0]);for(let i=1;i<9;i++)x=x.add(new C(p[i]).div(z.add(new C(i))));
+const t=z.add(new C(7.5));return t.pow(z.add(new C(.5))).mul(new C(-t.re,-t.im).exp()).mul(x).mul(new C(Math.sqrt(2*Math.PI)))}
+const FN={sin:"sin",cos:"cos",tan:"tan",asin:"asin",arcsin:"asin",acos:"acos",arccos:"acos",atan:"atan",arctan:"atan",sqrt:"sqrt",abs:"abs"};
+function tokenize(s,scope){
+const raw=s.match(/(\d+\.?\d*|\.\d+)|[A-Za-z_]\w*|\S/g)||[],out=[];
+for(const t of raw){
+const p=out[out.length-1];
+if(!/^[\w.+\-|*\/^!()]/.test(t))throw Error("Unexpected character: "+t);
+if(p&&/^[\w.(]/.test(t)&&(/^[\d.]/.test(p)||p===")"||p==="!"||(/^[A-Za-z_]/.test(p)&&!FN.hasOwnProperty(p)&&typeof scope[p]!=="function")))out.push("*");
+out.push(t)}
+return out}
+function parse(t,scope){
+let i=0;
+const need=c=>{if(t[i++]!==c)throw Error("Expected '"+c+"'")};
+function sum(){let l=term();while(["+","-","|"].includes(t[i])){const op=t[i++];let r=term();if(op==="-")r=r.mul(MINUS);if(op==="|")r=r.mul(PLEC);l=l.add(r)}return l}
+function term(){let l=unary();while(t[i]==="*"||t[i]==="/"){const op=t[i++],r=unary();l=op==="*"?l.mul(r):l.div(r)}return l}
+function unary(){if(t[i]==="+"){i++;return unary()}if(t[i]==="-"){i++;return MINUS.mul(unary())}if(t[i]==="|"){i++;return PLEC.mul(unary())}
+let v=atom();while(t[i]==="!"){i++;v=gamma(v.add(new C(1)))}if(t[i]==="^"){i++;v=v.pow(unary())}return v}
+function group(){need("(");const v=sum();need(")");return v}
+function atom(){const k=t[i];if(k===undefined)throw Error("Unfinished expression");
+if(k==="(")return group();i++;
+if(/^[\d.]/.test(k))return new C(Number(k));
+if(FN.hasOwnProperty(k)){const a=group();return k==="abs"?new C(a.abs()):a[FN[k]]()}
+if(k==="i")return new C(-1);if(k==="pi")return new C(Math.PI);if(k==="e")return new C(Math.E);
+if(typeof scope[k]==="function")return scope[k](group());
+if(scope[k] instanceof C)return scope[k];
+throw Error("Unknown symbol '"+k+"'")}
+const v=sum();if(i<t.length)throw Error("Unexpected '"+t[i]+"'");return v}
+function evaluate(text,scope){
+const m=text.match(/^\s*([A-Za-z_]\w*)\s*(\(\s*([A-Za-z_]\w*)\s*\))?\s*=(.*)$/);
+const name=m&&m[1],param=m&&m[3],body=m?m[4]:text;
+if(name&&["i","e","pi","x"].includes(name))throw Error("Reserved name: "+name);
+const tk=tokenize(body,scope);
+if(param||(!m&&tk.includes("x"))){const s={...scope},p=param||"x",fn=v=>parse(tk,{...s,[p]:v});if(param)scope[name]=fn;fn(new C(1));return{fn,out:"Curve"}}
+const val=parse(tk,scope);if(name)scope[name]=val;return{val,out:"= "+val}}
+
+const $=id=>document.getElementById(id),cv=$("c"),g=cv.getContext("2d");
+const COL=["#34d399","#60a5fa","#f87171","#c084fc","#fbbf24","#f472b6"];
+let rows=["a = |2","f(x) = x * |1 + sin(x)","f(x) * -1","5 | 2"].map((text,n)=>({text,color:COL[n],on:true}));
+try{const s=JSON.parse(localStorage.getItem("rows"));if(Array.isArray(s))rows=s}catch{}
+let W=0,H=0,ox=0,oy=0,scale=50,active;
+function update(){
+const scope={};
+for(const r of rows){r.res=null;let msg="",bad=false;
+if(r.text.trim())try{r.res=evaluate(r.text,scope);msg=r.res.out}catch(e){msg=e.message;bad=true}
+r.el.textContent=msg;r.el.className=bad?"out err":"out"}
+try{localStorage.setItem("rows",JSON.stringify(rows.map(({text,color,on})=>({text,color,on}))))}catch{}
+draw()}
+function build(){
+$("list").innerHTML="";active=null;
+for(const r of rows){
+const d=document.createElement("div");d.innerHTML='<div class="top"><button class="dot"></button><input spellcheck="false" autocapitalize="off" autocomplete="off"><button>×</button></div><div class="out"></div>';
+const [dot,del]=d.querySelectorAll("button"),inp=d.querySelector("input");
+r.el=d.lastChild;inp.value=r.text;
+const paint=()=>dot.style.background=r.on?r.color:"#3f3f46";paint();
+dot.onclick=()=>{r.on=!r.on;paint();update()};
+del.onclick=()=>{rows=rows.filter(x=>x!==r);build()};
+inp.onfocus=()=>active=inp;
+inp.oninput=()=>{if(inp.value.includes("pord"))inp.value=inp.value.replace(/pord/g,"|");r.text=inp.value;update()};
+$("list").append(d)}
+update()}
+function key(label,fn){const b=document.createElement("button");b.textContent=label;b.onpointerdown=e=>e.preventDefault();b.onclick=fn;$("keys").append(b)}
+key("+ Row",()=>{rows.push({text:"",color:COL[rows.length%6],on:true});build();const a=$("list").querySelectorAll("input");a[a.length-1].focus()});
+for(const s of ["+","-","|","i","x","(",")","^","!","sqrt()","sin()","cos()","tan()","arcsin()","arccos()","arctan()"])
+key(s.replace("()",""),()=>{const a=active||$("list").querySelector("input");if(!a)return;const p=a.selectionStart;a.setRangeText(s,p,a.selectionEnd,"end");if(s.endsWith("()"))a.setSelectionRange(p+s.length-1,p+s.length-1);a.focus();a.oninput()});
+const X=x=>ox+x*scale,Y=y=>oy-y*scale;
+function line(x1,y1,x2,y2,c,w=1){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(X(x1),Y(y1));g.lineTo(X(x2),Y(y2));g.stroke()}
+function draw(){
+g.clearRect(0,0,W,H);
+const raw=60/scale,m=10**Math.floor(Math.log10(raw)),n=raw/m,step=m*(n>=5?5:n>=2?2:1);
+const R=(Math.hypot(ox,oy)+Math.hypot(W,H))/scale,h=step*Math.sqrt(3)/2;
+for(const a of [90,30,150]){const nx=Math.cos(a*Math.PI/180),ny=Math.sin(a*Math.PI/180);
+for(let k=-Math.ceil(R/h);k<=R/h;k++){const x=k*h*nx,y=k*h*ny;line(x+ny*R,y-nx*R,x-ny*R,y+nx*R,"#ffffff17")}}
+g.font="11px monospace";
+for(const [z,c,s] of [[new C(1),"#3b82f6","+"],[PLEC,"#10b981","|"],[MINUS,"#ef4444","-"],[new C(-1),"#a855f7","i"]]){
+line(0,0,z.re*R,z.im*R,c,s==="i"?1:2);g.fillStyle=c;
+for(let k=1;k*step<=R;k++)g.fillText(s+Number((k*step).toPrecision(6)),X(z.re*k*step)+4,Y(z.im*k*step)-4)}
+for(const r of rows){if(!r.on||!r.res)continue;const{val,fn}=r.res;
+if(val){line(0,0,val.re,val.im,r.color,1.5);g.fillStyle=r.color;g.beginPath();g.arc(X(val.re),Y(val.im),6,0,7);g.fill()}
+else{g.strokeStyle=r.color;g.lineWidth=2;g.beginPath();let pen=false;
+for(let s=0;s<=1000;s++){let v;try{v=fn(new C(-R+2*R*s/1000))}catch{v=null}
+if(!v||!isFinite(v.re)||!isFinite(v.im)||v.abs()*scale>1e5){pen=false;continue}
+pen?g.lineTo(X(v.re),Y(v.im)):g.moveTo(X(v.re),Y(v.im));pen=true}g.stroke()}}}
+function size(){const b=cv.getBoundingClientRect(),d=devicePixelRatio||1;if(!W){ox=b.width/2;oy=b.height/2}else{ox+=(b.width-W)/2;oy+=(b.height-H)/2}W=b.width;H=b.height;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);draw()}
+function zoom(f,x=W/2,y=H/2){f=Math.min(1e5,Math.max(1e-3,scale*f))/scale;ox=x-(x-ox)*f;oy=y-(y-oy)*f;scale*=f;draw()}
+const pts=new Map();
+function read(e){const x=(e.offsetX-ox)/scale,y=(oy-e.offsetY)/scale,u=y/(Math.sqrt(3)/2),v=x+u/2,l=Math.min(0,u,v),f=n=>n.toFixed(2);
+$("read").textContent=`+${f(v-l)}  |${f(u-l)}  -${f(-l)}`}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.offsetX,e.offsetY]);read(e)};
+cv.onpointermove=e=>{read(e);const old=pts.get(e.pointerId);if(!old)return;const now=[e.offsetX,e.offsetY];
+if(pts.size===1){ox+=now[0]-old[0];oy+=now[1]-old[1];draw()}
+else{const o=[...pts].find(p=>p[0]!==e.pointerId)[1],d=p=>Math.hypot(p[0]-o[0],p[1]-o[1]);ox+=(now[0]-old[0])/2;oy+=(now[1]-old[1])/2;if(d(old))zoom(d(now)/d(old),(now[0]+o[0])/2,(now[1]+o[1])/2)}
+pts.set(e.pointerId,now)};
+cv.onpointerup=cv.onpointercancel=e=>pts.delete(e.pointerId);
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.15:1/1.15,e.offsetX,e.offsetY)};
+$("zi").onclick=()=>zoom(1.5);$("zo").onclick=()=>zoom(1/1.5);
+$("rs").onclick=()=>{scale=50;ox=W/2;oy=H/2;draw()};
+build();new ResizeObserver(size).observe(cv);
+</script></body></html>
